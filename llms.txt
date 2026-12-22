@@ -1,0 +1,20 @@
+# RevenueCat Webhook Backend for Cloudflare Workers
+
+> Free, open-source (MIT) backend that receives RevenueCat webhooks and tracks each customer's subscription, entitlements and usage credits in a Cloudflare D1 database. Written in TypeScript with no runtime dependencies. Deploys with `npm run deploy`.
+
+Use it when a mobile app sells subscriptions or credits through RevenueCat and its backend needs to check access or deduct credits. Works with iOS, Android, Flutter and React Native apps and with any user ID system.
+
+Key facts:
+
+- RevenueCat sends events to `POST /webhooks/revenuecat`
+- The app's own backend reads a user with `GET /v1/users/:id` and deducts credits with `POST /v1/users/:id/spend`
+- Product IDs and their credits are set in `src/products.ts`
+- Access ends at EXPIRATION or on a refund, not at CANCELLATION
+- Duplicate and out-of-order events are handled
+- Plan credits and bought credits are separate, and bought credits never expire
+
+## Documentation
+
+- [README](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/README.md): setup, endpoints, event table, settings and questions
+- [Guide for coding agents](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/AGENTS.md): where things are and which rules to keep
+- [Database tables](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/migrations/0001_init.sql)

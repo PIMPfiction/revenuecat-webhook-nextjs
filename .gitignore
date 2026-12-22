@@ -1,3 +1,10 @@
-.vercel
-.next
 node_modules
+.wrangler
+worker-configuration.d.ts
+
+# Secrets
+.env*
+.dev.vars*
+!.dev.vars.example
+
+.DS_Store

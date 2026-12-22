@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "revenuecat-webhook",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+
+  // The first deploy creates this database and writes its database_id here.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "revenuecat-webhook",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "vars": {
+    // What a renewal does to the plan's unused credits:
+    // "reset" = every period starts with the plan's amount, "add" = unused credits carry over.
+    "RENEWAL_CREDITS": "reset",
+
+    // App Review and TestFlight purchases are sandbox purchases.
+    // "false" ignores them, so reviewers and testers get no access from this server.
+    "ACCEPT_SANDBOX": "true"
+  }
+}
