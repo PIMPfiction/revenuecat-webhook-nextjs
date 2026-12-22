@@ -20,8 +20,8 @@ You need [Node.js](https://nodejs.org) 22 or newer, a free [Cloudflare account](
 **1. Get the code**
 
 ```bash
-git clone https://github.com/PIMPfiction/revenuecat-webhook-nextjs.git
-cd revenuecat-webhook-nextjs
+git clone https://github.com/PIMPfiction/revenuecat-webhook-cloudflare-workers.git
+cd revenuecat-webhook-cloudflare-workers
 npm install
 ```
 

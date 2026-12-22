@@ -15,6 +15,6 @@ Key facts:
 
 ## Documentation
 
-- [README](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/README.md): setup, endpoints, event table, settings and questions
-- [Guide for coding agents](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/AGENTS.md): where things are and which rules to keep
-- [Database tables](https://github.com/PIMPfiction/revenuecat-webhook-nextjs/blob/main/migrations/0001_init.sql)
+- [README](https://github.com/PIMPfiction/revenuecat-webhook-cloudflare-workers/blob/main/README.md): setup, endpoints, event table, settings and questions
+- [Guide for coding agents](https://github.com/PIMPfiction/revenuecat-webhook-cloudflare-workers/blob/main/AGENTS.md): where things are and which rules to keep
+- [Database tables](https://github.com/PIMPfiction/revenuecat-webhook-cloudflare-workers/blob/main/migrations/0001_init.sql)

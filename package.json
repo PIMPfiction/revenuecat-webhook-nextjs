@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/PIMPfiction/revenuecat-webhook-nextjs.git"
+    "url": "git+https://github.com/PIMPfiction/revenuecat-webhook-cloudflare-workers.git"
   },
   "keywords": [
     "revenuecat",
