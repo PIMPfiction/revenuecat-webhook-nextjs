@@ -1,7 +1,6 @@
 import { rejectWebhook } from "./auth";
 import type { Env } from "./env";
 import { resolveUser } from "./identity";
-import { PRODUCTS } from "./products";
 
 /** The RevenueCat event fields this server reads. Any of them can be missing or null. */
 export interface RevenueCatEvent {
@@ -49,6 +48,8 @@ const HANDLED = new Set([
 ]);
 
 export async function handleWebhook(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return Response.json({ error: "Use POST" }, { status: 405 });
+
   // The signature covers the exact bytes, so check it before parsing.
   const raw = await request.arrayBuffer();
   const rejection = await rejectWebhook(request, raw, env);
@@ -68,7 +69,7 @@ export async function handleWebhook(request: Request, env: Env): Promise<Respons
     return Response.json({ error: "Not a RevenueCat event" }, { status: 400 });
   }
 
-  // RevenueCat retries anything but a 200. If this throws, index.ts answers 500 and the retry is safe.
+  // RevenueCat retries anything but a 200. If this throws, the Worker answers 500 and the retry is safe.
   const result = await applyEvent(env, event);
   console.log(JSON.stringify({ message: "revenuecat event", id: event.id, type: event.type, result }));
   return Response.json({ result });
@@ -86,18 +87,18 @@ export async function applyEvent(
   const { userId, otherIds } = user;
   const now = Date.now();
   const delivery = crypto.randomUUID();
-  const isPack = await isOneTimePurchase(env.DB, event);
+  const { product, isPack } = await lookUp(env.DB, event);
 
   // One batch is one transaction. The first statement records the event, and
   // every later one only runs if this delivery is the one that recorded it, so
   // a duplicate changes nothing and a failure leaves nothing half done.
-  const recorded = "EXISTS (SELECT 1 FROM events WHERE event_id = ?1 AND delivery = ?2)";
+  const recorded = "EXISTS (SELECT 1 FROM rc_events WHERE event_id = ?1 AND delivery = ?2)";
   const run = (sql: string, ...values: unknown[]) =>
     env.DB.prepare(sql).bind(event.id, delivery, ...values);
 
   const statements = [
     run(
-      `INSERT INTO events (event_id, delivery, type, user_id, product_id, transaction_id, store,
+      `INSERT INTO rc_events (event_id, delivery, type, user_id, product_id, transaction_id, store,
                            environment, price_usd, event_at_ms, received_at_ms)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
        ON CONFLICT (event_id) DO NOTHING`,
@@ -112,7 +113,7 @@ export async function applyEvent(
       now,
     ),
     run(
-      `INSERT INTO credits (user_id, updated_at_ms) SELECT ?3, ?4 WHERE ${recorded}
+      `INSERT INTO rc_credits (user_id, updated_at_ms) SELECT ?3, ?4 WHERE ${recorded}
        ON CONFLICT (user_id) DO NOTHING`,
       userId,
       now,
@@ -124,29 +125,29 @@ export async function applyEvent(
     const fromOthers = `user_id IN (SELECT value FROM json_each(?3)) AND ${recorded}`;
     statements.push(
       run(
-        `UPDATE credits SET
+        `UPDATE rc_credits SET
            subscription_credits = subscription_credits +
-             (SELECT COALESCE(SUM(subscription_credits), 0) FROM credits WHERE user_id IN (SELECT value FROM json_each(?3))),
+             (SELECT COALESCE(SUM(subscription_credits), 0) FROM rc_credits WHERE user_id IN (SELECT value FROM json_each(?3))),
            purchased_credits = purchased_credits +
-             (SELECT COALESCE(SUM(purchased_credits), 0) FROM credits WHERE user_id IN (SELECT value FROM json_each(?3)))
+             (SELECT COALESCE(SUM(purchased_credits), 0) FROM rc_credits WHERE user_id IN (SELECT value FROM json_each(?3)))
          WHERE user_id = ?4 AND ${recorded}`,
         others,
         userId,
       ),
-      run(`DELETE FROM credits WHERE ${fromOthers}`, others),
-      run(`UPDATE subscriptions SET user_id = ?4 WHERE ${fromOthers}`, others, userId),
-      run(`UPDATE events SET user_id = ?4 WHERE ${fromOthers}`, others, userId),
+      run(`DELETE FROM rc_credits WHERE ${fromOthers}`, others),
+      run(`UPDATE rc_subscriptions SET user_id = ?4 WHERE ${fromOthers}`, others, userId),
+      run(`UPDATE rc_events SET user_id = ?4 WHERE ${fromOthers}`, others, userId),
     );
   }
 
-  const change = creditChange(event, isPack, env.RENEWAL_CREDITS === "add");
+  const change = creditChange(event, product, isPack, env.RENEWAL_CREDITS === "add");
   if (change) {
     // Store the change with the event first, then add it to the balance. The
     // events table is therefore a full history of where credits came from.
     // The IS NOT NULL checks are always true: D1 wants every bound value used.
     statements.push(
       run(
-        `UPDATE events SET credits_delta = ${change.sql}
+        `UPDATE rc_events SET credits_delta = ${change.sql}
          WHERE event_id = ?1 AND delivery = ?2 AND ?3 IS NOT NULL
            AND ?4 IS NOT NULL AND ?5 IS NOT NULL AND ?6 IS NOT NULL AND ?7 IS NOT NULL`,
         userId,
@@ -156,8 +157,8 @@ export async function applyEvent(
         event.transaction_id ?? "",
       ),
       run(
-        `UPDATE credits SET
-           ${change.bucket} = ${change.bucket} + (SELECT credits_delta FROM events WHERE event_id = ?1),
+        `UPDATE rc_credits SET
+           ${change.bucket} = ${change.bucket} + (SELECT credits_delta FROM rc_events WHERE event_id = ?1),
            updated_at_ms = ?4
          WHERE user_id = ?3 AND ${recorded}`,
         userId,
@@ -170,10 +171,10 @@ export async function applyEvent(
   if (subscription) {
     statements.push(
       // A real event for this customer replaces any temporary access.
-      run(`DELETE FROM subscriptions WHERE original_transaction_id = ?3 AND ${recorded}`, temporaryKey(userId)),
+      run(`DELETE FROM rc_subscriptions WHERE original_transaction_id = ?3 AND ${recorded}`, temporaryKey(userId)),
       // Events can arrive out of order. An older one never overwrites a newer one.
       run(
-        `INSERT INTO subscriptions (original_transaction_id, user_id, product_id, entitlement_ids, status,
+        `INSERT INTO rc_subscriptions (original_transaction_id, user_id, product_id, entitlement_ids, status,
                                     will_renew, expires_at_ms, store, environment, last_event_at_ms)
          SELECT ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ${recorded}
          ON CONFLICT (original_transaction_id) DO UPDATE SET
@@ -186,7 +187,7 @@ export async function applyEvent(
            store = excluded.store,
            environment = excluded.environment,
            last_event_at_ms = excluded.last_event_at_ms
-         WHERE excluded.last_event_at_ms >= subscriptions.last_event_at_ms`,
+         WHERE excluded.last_event_at_ms >= rc_subscriptions.last_event_at_ms`,
         event.type === "TEMPORARY_ENTITLEMENT_GRANT" ? temporaryKey(userId) : subscriptionKey(event, userId),
         userId,
         event.product_id ?? null,
@@ -212,15 +213,26 @@ function subscriptionKey(event: RevenueCatEvent, userId: string): string {
 
 const temporaryKey = (userId: string) => `temporary:${userId}`;
 
-/** Refunds carry no purchase type, so look up whether the transaction was a one-time purchase. */
-async function isOneTimePurchase(db: D1Database, event: RevenueCatEvent): Promise<boolean> {
-  if (event.type === "NON_RENEWING_PURCHASE") return true;
-  if (!event.transaction_id) return false;
-  const row = await db
-    .prepare("SELECT 1 FROM events WHERE transaction_id = ? AND type = 'NON_RENEWING_PURCHASE' LIMIT 1")
-    .bind(event.transaction_id)
-    .first();
-  return row !== null;
+interface Product {
+  credits: number;
+  trial_credits: number | null;
+}
+
+/** Finds the product's credits, and whether the transaction was a one-time purchase (refunds do not say). */
+async function lookUp(
+  db: D1Database,
+  event: RevenueCatEvent,
+): Promise<{ product: Product | undefined; isPack: boolean }> {
+  const [products, purchases] = (await db.batch([
+    db.prepare("SELECT credits, trial_credits FROM rc_products WHERE product_id = ?").bind(event.product_id ?? ""),
+    db
+      .prepare("SELECT 1 FROM rc_events WHERE transaction_id = ? AND type = 'NON_RENEWING_PURCHASE' LIMIT 1")
+      .bind(event.transaction_id ?? ""),
+  ])) as [D1Result<Product>, D1Result];
+  return {
+    product: products.results[0],
+    isPack: event.type === "NON_RENEWING_PURCHASE" || purchases.results.length > 0,
+  };
 }
 
 /** What an event says about access, or null if it says nothing. */
@@ -279,24 +291,28 @@ interface CreditChange {
 }
 
 /** How an event changes the balance, or null if it does not. */
-function creditChange(event: RevenueCatEvent, isPack: boolean, carryOver: boolean): CreditChange | null {
+function creditChange(
+  event: RevenueCatEvent,
+  product: Product | undefined,
+  isPack: boolean,
+  carryOver: boolean,
+): CreditChange | null {
   const bucket = isPack ? "purchased_credits" : "subscription_credits";
-  const balance = `(SELECT ${bucket} FROM credits WHERE user_id = ?3)`;
+  const balance = `(SELECT ${bucket} FROM rc_credits WHERE user_id = ?3)`;
   const outdated =
-    "EXISTS (SELECT 1 FROM subscriptions WHERE original_transaction_id = ?5 AND last_event_at_ms > ?6)";
+    "EXISTS (SELECT 1 FROM rc_subscriptions WHERE original_transaction_id = ?5 AND last_event_at_ms > ?6)";
 
   switch (event.type) {
     case "INITIAL_PURCHASE":
     case "RENEWAL":
     case "NON_RENEWING_PURCHASE": {
-      const product = PRODUCTS[event.product_id ?? ""];
       if (!product) {
-        console.warn(`No credits configured for product "${event.product_id}" in src/products.ts`);
+        console.warn(`Product "${event.product_id}" is not in rc_products, so it gave no credits`);
         return null;
       }
       if (isPack) return { bucket, amount: product.credits * (event.quantity ?? 1), sql: "?4" };
       const amount =
-        event.period_type === "TRIAL" ? (product.trialCredits ?? product.credits) : product.credits;
+        event.period_type === "TRIAL" ? (product.trial_credits ?? product.credits) : product.credits;
       return {
         bucket,
         amount,
@@ -310,7 +326,7 @@ function creditChange(event: RevenueCatEvent, isPack: boolean, carryOver: boolea
         return {
           bucket,
           amount: 0,
-          sql: `-MIN(${balance}, (SELECT COALESCE(SUM(credits_delta), 0) FROM events
+          sql: `-MIN(${balance}, (SELECT COALESCE(SUM(credits_delta), 0) FROM rc_events
                   WHERE transaction_id = ?7 AND type = 'NON_RENEWING_PURCHASE'))`,
         };
       }
@@ -323,7 +339,7 @@ function creditChange(event: RevenueCatEvent, isPack: boolean, carryOver: boolea
       return {
         bucket,
         amount: 0,
-        sql: `-(SELECT COALESCE(SUM(credits_delta), 0) FROM events
+        sql: `-(SELECT COALESCE(SUM(credits_delta), 0) FROM rc_events
                 WHERE transaction_id = ?7 AND type = 'CANCELLATION')`,
       };
 
@@ -338,7 +354,7 @@ function endOfSubscription(outdated: string, balance: string): CreditChange {
     bucket: "subscription_credits",
     amount: 0,
     sql: `CASE WHEN ${outdated} OR EXISTS (
-              SELECT 1 FROM subscriptions
+              SELECT 1 FROM rc_subscriptions
               WHERE user_id = ?3 AND original_transaction_id != ?5
                 AND status NOT IN ('expired', 'refunded')
                 AND expires_at_ms > ?6

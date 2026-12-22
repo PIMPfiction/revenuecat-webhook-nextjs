@@ -1,17 +1,8 @@
 import { applyD1Migrations } from "cloudflare:test";
 import { env as testEnv } from "cloudflare:workers";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Env } from "../src/env";
-import worker from "../src/index";
-import type { RevenueCatEvent } from "../src/webhook";
-
-vi.mock("../src/products", () => ({
-  PRODUCTS: {
-    monthly: { credits: 1000, trialCredits: 50 },
-    yearly: { credits: 12000 },
-    pack: { credits: 100 },
-  },
-}));
+import { beforeEach, describe, expect, it } from "vitest";
+import worker, { type Env } from "../src/index";
+import type { RevenueCatEvent } from "../src/revenuecat/webhook";
 
 const bindings = testEnv as unknown as Env & { TEST_MIGRATIONS: Parameters<typeof applyD1Migrations>[1] };
 const DAY = 24 * 60 * 60 * 1000;
@@ -86,7 +77,10 @@ const spend = (amount: unknown, id = "alice") =>
 
 beforeEach(async () => {
   await applyD1Migrations(bindings.DB, bindings.TEST_MIGRATIONS);
-  await bindings.DB.batch(["credits", "subscriptions", "events"].map((t) => bindings.DB.prepare(`DELETE FROM ${t}`)));
+  await bindings.DB.batch(["rc_products", "rc_credits", "rc_subscriptions", "rc_events"].map((t) => bindings.DB.prepare(`DELETE FROM ${t}`)));
+  await bindings.DB.prepare(
+    "INSERT INTO rc_products VALUES ('monthly', 1000, 50), ('yearly', 12000, NULL), ('pack', 100, NULL)",
+  ).run();
 });
 
 describe("webhook security", () => {
@@ -246,6 +240,18 @@ describe("subscriptions", () => {
     expect((await user()).active).toBe(true);
     await send(event("INITIAL_PURCHASE"));
     expect((await user()).subscriptions).toHaveLength(1);
+  });
+
+  it("uses new credit amounts from the database without a deploy", async () => {
+    await send(event("INITIAL_PURCHASE"));
+    await bindings.DB.prepare("UPDATE rc_products SET credits = 1500 WHERE product_id = 'monthly'").run();
+    await send(event("RENEWAL"));
+    expect((await user()).credits.total).toBe(1500);
+  });
+
+  it("gives the full amount during a trial when no trial amount is set", async () => {
+    await send(event("INITIAL_PURCHASE", { product_id: "yearly", period_type: "TRIAL" }));
+    expect((await user()).credits.total).toBe(12000);
   });
 
   it("unlocks access for a product with no credits configured", async () => {

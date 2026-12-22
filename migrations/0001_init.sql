@@ -1,5 +1,15 @@
+-- How many credits each product gives. Change rows any time, no deploy needed.
+CREATE TABLE rc_products (
+  -- The product ID in RevenueCat. Google Play subscriptions use "subscription_id:base_plan_id".
+  product_id TEXT PRIMARY KEY,
+  -- Per paid period for a subscription, or per purchase for a one-time pack.
+  credits INTEGER NOT NULL CHECK (credits >= 0),
+  -- During a free trial. NULL gives the full amount.
+  trial_credits INTEGER CHECK (trial_credits >= 0)
+);
+
 -- One row per customer.
-CREATE TABLE credits (
+CREATE TABLE rc_credits (
   user_id TEXT PRIMARY KEY,
   -- Granted by a subscription. Removed when the subscription ends.
   subscription_credits INTEGER NOT NULL DEFAULT 0,
@@ -9,7 +19,7 @@ CREATE TABLE credits (
 );
 
 -- One row per subscription, or per one-time purchase that unlocks an entitlement.
-CREATE TABLE subscriptions (
+CREATE TABLE rc_subscriptions (
   original_transaction_id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   product_id TEXT,
@@ -24,10 +34,10 @@ CREATE TABLE subscriptions (
   last_event_at_ms INTEGER NOT NULL
 );
 
-CREATE INDEX idx_subscriptions_user ON subscriptions (user_id);
+CREATE INDEX idx_rc_subscriptions_user ON rc_subscriptions (user_id);
 
 -- Every event that was processed. The primary key is what stops duplicates.
-CREATE TABLE events (
+CREATE TABLE rc_events (
   event_id TEXT PRIMARY KEY,
   -- Marks which delivery of the event did the work.
   delivery TEXT NOT NULL,
@@ -43,5 +53,5 @@ CREATE TABLE events (
   received_at_ms INTEGER NOT NULL
 );
 
-CREATE INDEX idx_events_user ON events (user_id, event_at_ms);
-CREATE INDEX idx_events_transaction ON events (transaction_id);
+CREATE INDEX idx_rc_events_user ON rc_events (user_id, event_at_ms);
+CREATE INDEX idx_rc_events_transaction ON rc_events (transaction_id);

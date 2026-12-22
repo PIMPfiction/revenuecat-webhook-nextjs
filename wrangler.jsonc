@@ -5,6 +5,9 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
 
+  // To use your own domain, add it to Cloudflare, then remove the // below and deploy.
+  // "routes": [{ "pattern": "webhooks.example.com", "custom_domain": true }],
+
   // The first deploy creates this database and writes its database_id here.
   "d1_databases": [
     {

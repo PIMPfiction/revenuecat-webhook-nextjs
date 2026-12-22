@@ -8,7 +8,9 @@ Key facts:
 
 - RevenueCat sends events to `POST /webhooks/revenuecat`
 - The app's own backend reads a user with `GET /v1/users/:id` and deducts credits with `POST /v1/users/:id/spend`
-- Product IDs and their credits are set in `src/products.ts`
+- RevenueCat must send `Authorization: Bearer <token>`, and requests without the right token get a 401
+- Product IDs and their credits are stored in the D1 table `rc_products` and can change without a deploy
+- Can be deployed on its own, on a custom domain, or added to an existing Cloudflare Worker by copying `src/revenuecat` and adding one route
 - Access ends at EXPIRATION or on a refund, not at CANCELLATION
 - Duplicate and out-of-order events are handled
 - Plan credits and bought credits are separate, and bought credits never expire
